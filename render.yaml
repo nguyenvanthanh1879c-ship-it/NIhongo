@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: nihongo-quest-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_SSL
+        value: "true"
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        value: https://nihongo-quest-e0c.pages.dev,http://localhost:5183
+      - key: DATABASE_URL
+        sync: false

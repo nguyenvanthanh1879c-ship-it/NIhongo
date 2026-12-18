@@ -8,17 +8,24 @@ import { testConnection } from './config/db.js';
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5013;
+const HOST = process.env.HOST || '0.0.0.0';
 
-// Middleware (hỗ trợ nhiều CORS origin phân tách bởi dấu phẩy, ví dụ localhost + Cloudflare Pages)
-const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5183')
+// Middleware (hỗ trợ nhiều CORS origin phân tách bởi dấu phẩy và wildcard *.pages.dev)
+const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5183,https://nihongo-quest-e0c.pages.dev')
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
 
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+    if (
+      !origin ||
+      allowedOrigins.includes('*') ||
+      allowedOrigins.includes(origin) ||
+      /^https:\/\/([a-z0-9-]+\.)?nihongo-quest(-[a-z0-9]+)?\.pages\.dev$/i.test(origin)
+    ) {
       return callback(null, true);
     }
     return callback(new Error(`Origin không được phép bởi CORS: ${origin}`));
@@ -44,8 +51,8 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 // Start Server
-app.listen(PORT, 'localhost', async () => {
-  console.log(`🚀 [Server] Nihongo Quest Backend đang chạy tại http://localhost:${PORT}`);
+app.listen(PORT, HOST, async () => {
+  console.log(`🚀 [Server] Nihongo Quest Backend đang chạy tại http://${HOST}:${PORT}`);
   const dbOk = await testConnection();
   if (dbOk) {
     console.log(`✅ [Supabase] Kết nối cơ sở dữ liệu PostgreSQL (Supabase) thành công!`);
