@@ -1,0 +1,23 @@
+{
+  "name": "nihongo-quest-workspace",
+  "version": "1.0.0",
+  "description": "Nền tảng học tiếng Nhật toàn diện Nihongo Quest - 日本語学習 (Mazii-style & Gamification)",
+  "scripts": {
+    "start:backend": "cd backend && node src/server.js",
+    "start:frontend": "cd frontend && npm run dev",
+    "build:frontend": "cd frontend && npm run build"
+  },
+  "keywords": [
+    "japanese",
+    "nihongo",
+    "learning",
+    "gamification",
+    "mazii",
+    "react",
+    "vite",
+    "nodejs",
+    "mysql"
+  ],
+  "author": "Nihongo Quest Team",
+  "license": "MIT"
+}

@@ -1,0 +1,25 @@
+{
+  "name": "nihongo-quest-backend",
+  "version": "1.0.0",
+  "description": "Backend API for Nihongo Quest - Japanese Learning Platform",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "grant-admin": "node database/grant_admin.js",
+    "seed:vocab": "node database/seed_easy_vocab.js",
+    "test:supabase": "node database/test_supabase.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  }
+}
