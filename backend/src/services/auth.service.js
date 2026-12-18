@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { getDb } from '../config/db.js';
 import { JWT_SECRET, JWT_EXPIRES_IN } from '../config/jwt.js';
+import { checkAndUnlockAchievements } from './achievement.service.js';
 
 export const registerUser = async ({ username, email, password, jlpt_level = 'N5' }) => {
   const db = getDb();
@@ -111,6 +112,9 @@ export const loginUser = async ({ username, email, emailOrUsername, password }) 
     currentStreak = 1;
     await db.query('UPDATE users SET streak = 1, last_active_date = CURRENT_DATE WHERE id = $1', [user.id]);
   }
+
+  // Tự động kiểm tra mở khóa huy hiệu (ví dụ STREAK_3 khi streak >= 3)
+  await checkAndUnlockAchievements(user.id).catch(() => {});
 
   const token = jwt.sign(
     { id: user.id, username: user.username, email: user.email, role: user.role },

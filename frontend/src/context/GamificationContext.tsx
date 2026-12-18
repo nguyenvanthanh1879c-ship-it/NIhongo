@@ -19,6 +19,9 @@ interface GamificationContextType {
   dailyQuests: DailyQuest[];
   achievements: Achievement[];
   gainXp: (amount: number, reason: string) => void;
+  applyServerXp: (newTotalXp: number, xpEarned: number, reason: string, newStreak?: number) => void;
+  refreshDailyQuests: () => Promise<void>;
+  refreshAchievements: () => Promise<void>;
   triggerCelebration: () => void;
   incrementQuestProgress: (questId: string, amount?: number) => void;
 }
@@ -69,6 +72,28 @@ export const GamificationProvider: React.FC<{ children: ReactNode }> = ({ childr
     localStorage.setItem(goalKey, goal.toString());
   }, [goalKey]);
 
+  const refreshDailyQuests = useCallback(async () => {
+    if (!localStorage.getItem('nihongo_quest_token')) return;
+    try {
+      const serverQuests = await api.quests.getDailyQuests();
+      if (Array.isArray(serverQuests) && serverQuests.length > 0) {
+        questsRef.current = serverQuests;
+        setDailyQuests(serverQuests);
+      }
+    } catch {
+      // Giữ trạng thái hiện tại nếu tạm mất kết nối
+    }
+  }, []);
+
+  const refreshAchievements = useCallback(async () => {
+    try {
+      const list = await api.gamification.fetchAchievements();
+      setAchievements(list);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Đồng bộ với user state khi đổi tài khoản / refreshUser
   useEffect(() => {
     const current = readXp();
@@ -87,6 +112,16 @@ export const GamificationProvider: React.FC<{ children: ReactNode }> = ({ childr
     api.gamification.fetchAchievements().then(list => {
       if (active) setAchievements(list);
     }).catch(() => {});
+
+    if (user && localStorage.getItem('nihongo_quest_token')) {
+      api.quests.getDailyQuests().then(serverQuests => {
+        if (active && Array.isArray(serverQuests) && serverQuests.length > 0) {
+          questsRef.current = serverQuests;
+          setDailyQuests(serverQuests);
+        }
+      }).catch(() => {});
+    }
+
     return () => { active = false; };
   }, [user, readXp, goalKey, questsKey, questDateKey]);
 
@@ -143,7 +178,36 @@ export const GamificationProvider: React.FC<{ children: ReactNode }> = ({ childr
     }
   }, [xpKey, record, showToast, triggerCelebration]);
 
+  const applyServerXp = useCallback((newTotalXp: number, xpEarned: number, reason: string, newStreak?: number) => {
+    const oldLevel = Math.floor(xpRef.current / 100) + 1;
+    const safeTotal = Number.isFinite(newTotalXp) ? Math.max(newTotalXp, xpRef.current) : xpRef.current + Math.max(0, xpEarned);
+    xpRef.current = safeTotal;
+    const newLevel = Math.floor(safeTotal / 100) + 1;
+
+    setXp(safeTotal);
+    localStorage.setItem(xpKey, String(safeTotal));
+    if (typeof newStreak === 'number' && Number.isFinite(newStreak)) {
+      setStreak(newStreak);
+    }
+
+    if (xpEarned > 0) {
+      if (!/trắc nghiệm bảng chữ cái|ôn tập từ vựng|bài tập ngữ pháp/i.test(reason)) {
+        record({ kind: 'activity', title: reason.replace(/!+$/g, '') });
+      }
+      showToast(`+${xpEarned} XP: ${reason}`, 'success');
+    }
+
+    if (newLevel > oldLevel) {
+      triggerCelebration();
+      showToast(`Bạn đã đạt cấp độ ${newLevel}.`, 'info');
+    }
+  }, [xpKey, record, showToast, triggerCelebration]);
+
   const incrementQuestProgress = useCallback((questId: string, amount: number = 1) => {
+    if (localStorage.getItem('nihongo_quest_token')) {
+      void refreshDailyQuests();
+      return;
+    }
     const previous = questsRef.current;
     const quest = previous.find(q => q.id === questId);
     if (!quest || quest.completed) return;
@@ -156,7 +220,7 @@ export const GamificationProvider: React.FC<{ children: ReactNode }> = ({ childr
       gainXp(quest.xp_reward, `Hoàn thành nhiệm vụ: ${quest.title}`);
       triggerCelebration();
     }
-  }, [gainXp, triggerCelebration]);
+  }, [gainXp, triggerCelebration, refreshDailyQuests]);
 
   return (
     <GamificationContext.Provider
@@ -172,6 +236,9 @@ export const GamificationProvider: React.FC<{ children: ReactNode }> = ({ childr
         dailyQuests,
         achievements,
         gainXp,
+        applyServerXp,
+        refreshDailyQuests,
+        refreshAchievements,
         triggerCelebration,
         incrementQuestProgress
       }}

@@ -17,7 +17,9 @@ export const addXp = async (req, res, next) => {
 
 export const getNotebook = async (req, res, next) => {
   try {
-    const items = await userService.getNotebookService(req.user.id);
+    const itemType = req.query.item_type || 'vocab';
+    const dueOnly = req.query.due === 'true' || req.query.due === '1';
+    const items = await userService.getNotebookService(req.user.id, { itemType, dueOnly });
     return res.json({
       success: true,
       data: items
@@ -30,7 +32,7 @@ export const getNotebook = async (req, res, next) => {
 export const saveToNotebook = async (req, res, next) => {
   try {
     const { item_id, item_type, status, notes } = req.body;
-    await userService.saveToNotebookService({
+    const result = await userService.saveToNotebookService({
       userId: req.user.id,
       itemId: item_id,
       itemType: item_type,
@@ -39,7 +41,8 @@ export const saveToNotebook = async (req, res, next) => {
     });
     return res.json({
       success: true,
-      message: 'Đã lưu từ vựng vào sổ tay thành công!'
+      message: 'Đã lưu vào sổ tay thành công!',
+      data: result
     });
   } catch (error) {
     next(error);

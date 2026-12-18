@@ -56,13 +56,14 @@ export interface KanjiItem {
 }
 
 export interface GrammarExercise {
+  id?: number;
   question: string;
   option_a: string;
   option_b: string;
   option_c: string;
   option_d: string;
-  correct_option: 'A' | 'B' | 'C' | 'D';
-  explanation: string;
+  correct_option?: 'A' | 'B' | 'C' | 'D';
+  explanation?: string;
 }
 
 export interface GrammarLesson {
@@ -84,6 +85,8 @@ export interface GrammarLesson {
 export interface NotebookItem {
   id: number;
   word_id: number;
+  item_id?: number;
+  item_type?: 'vocab' | 'kanji' | 'grammar';
   word: string;
   reading: string;
   romaji: string;
@@ -92,6 +95,7 @@ export interface NotebookItem {
   jlpt_level: JLPTLevel;
   status: 'new' | 'hard' | 'learning' | 'memorized';
   review_count: number;
+  next_review_at?: string | null;
   notes?: string;
   added_at: string;
 }
@@ -115,4 +119,24 @@ export interface DailyQuest {
   current: number;
   xp_reward: number;
   completed: boolean;
+}
+
+export interface QuestExerciseDetail {
+  exercise_id: number;
+  user_answer: string;
+  correct_answer: string;
+  is_correct: boolean;
+  explanation?: string;
+}
+
+export interface QuestSubmitResult {
+  activity_type?: string;
+  total_questions: number;
+  correct_count: number;
+  score_percent: number;
+  xp_earned: number;
+  new_total_xp: number;
+  streak: number;
+  unlocked_achievements?: { id: number; code: string; title: string; xp_reward: number }[];
+  details?: QuestExerciseDetail[];
 }

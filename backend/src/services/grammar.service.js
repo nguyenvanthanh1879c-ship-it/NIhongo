@@ -38,8 +38,9 @@ export const getGrammarDetailService = async (id) => {
 
   const lesson = lessonRows[0];
   const { rows: examples } = await db.query('SELECT * FROM grammar_examples WHERE lesson_id = $1', [id]);
+  // Ẩn correct_option để chống gian lận; đáp án chỉ trả về sau khi nộp bài qua POST /api/quests/submit
   const { rows: exercises } = await db.query(
-    'SELECT id, question, option_a, option_b, option_c, option_d, correct_option, explanation FROM grammar_exercises WHERE lesson_id = $1',
+    'SELECT id, question, option_a, option_b, option_c, option_d FROM grammar_exercises WHERE lesson_id = $1 ORDER BY id ASC',
     [id]
   );
 

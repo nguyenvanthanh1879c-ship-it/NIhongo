@@ -1,4 +1,4 @@
-import { VocabularyWord, KanjiItem, GrammarLesson, NotebookItem, Achievement, User, JLPTLevel } from '../types';
+import { VocabularyWord, KanjiItem, GrammarLesson, NotebookItem, Achievement, User, JLPTLevel, DailyQuest, QuestSubmitResult } from '../types';
 import { INITIAL_VOCABULARY, INITIAL_KANJI, INITIAL_GRAMMAR, INITIAL_ACHIEVEMENTS } from '../data/mockData';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
@@ -267,12 +267,18 @@ export const api = {
       return getLs<NotebookItem[]>(LS_KEYS.NOTEBOOK, []);
     },
 
-    async fetchNotebook(): Promise<NotebookItem[]> {
+    async fetchNotebook(itemType: 'vocab' | 'kanji' | 'grammar' | 'all' = 'vocab', dueOnly = false): Promise<NotebookItem[]> {
       if (localStorage.getItem(LS_KEYS.TOKEN)) {
-        const res = await request<{ data: NotebookItem[] }>('/user/notebook', 'GET', undefined, true);
+        const params = new URLSearchParams();
+        if (itemType) params.set('item_type', itemType);
+        if (dueOnly) params.set('due', 'true');
+        const res = await request<{ data: NotebookItem[] }>(`/user/notebook?${params.toString()}`, 'GET', undefined, true);
         return res.data;
       }
-      return this.getNotebookItems();
+      const items = this.getNotebookItems();
+      if (!dueOnly) return items;
+      const now = Date.now();
+      return items.filter(i => !i.next_review_at || new Date(i.next_review_at).getTime() <= now);
     },
 
     async saveWord(word: VocabularyWord, status: 'new' | 'hard' | 'learning' | 'memorized' = 'learning', notes: string = ''): Promise<void> {
@@ -280,16 +286,21 @@ export const api = {
         await request('/user/notebook', 'POST', { item_id: word.id, item_type: 'vocab', status, notes }, true);
         return;
       }
+      const intervalDays = status === 'new' ? 0 : status === 'hard' ? 1 : status === 'learning' ? 3 : 7;
+      const nextReviewAt = new Date(Date.now() + intervalDays * 86400000).toISOString();
       const items = getLs<NotebookItem[]>(LS_KEYS.NOTEBOOK, []);
       const existingIdx = items.findIndex(i => i.word_id === word.id);
       if (existingIdx >= 0) {
         items[existingIdx].status = status;
         items[existingIdx].notes = notes || items[existingIdx].notes;
         items[existingIdx].review_count += 1;
+        items[existingIdx].next_review_at = nextReviewAt;
       } else {
         items.unshift({
           id: Date.now(),
           word_id: word.id,
+          item_id: word.id,
+          item_type: 'vocab',
           word: word.word,
           reading: word.reading,
           romaji: word.romaji,
@@ -298,6 +309,7 @@ export const api = {
           jlpt_level: word.jlpt_level,
           status,
           review_count: 1,
+          next_review_at: nextReviewAt,
           notes,
           added_at: new Date().toISOString()
         });
@@ -313,6 +325,42 @@ export const api = {
       const items = getLs<NotebookItem[]>(LS_KEYS.NOTEBOOK, []);
       const updated = items.filter(i => i.id !== id);
       setLs(LS_KEYS.NOTEBOOK, updated);
+    }
+  },
+
+  // 5.5. QUESTS & ANTI-CHEAT SUBMISSION
+  quests: {
+    async getDailyQuests(): Promise<DailyQuest[]> {
+      const res = await request<{ data: DailyQuest[] }>('/quests/daily', 'GET', undefined, true);
+      return res.data;
+    },
+
+    async submitGrammar(lessonId: number, answers: Record<number | string, string>): Promise<QuestSubmitResult> {
+      const res = await request<{ data: QuestSubmitResult }>(
+        '/quests/submit',
+        'POST',
+        { lesson_id: lessonId, answers, activity_type: 'grammar' },
+        true
+      );
+      const user = getLs<User | null>(LS_KEYS.USER, null);
+      if (user && typeof res.data?.new_total_xp === 'number') {
+        setLs(LS_KEYS.USER, { ...user, xp: res.data.new_total_xp, streak: res.data.streak ?? user.streak });
+      }
+      return res.data;
+    },
+
+    async submitSession(payload: {
+      activity_type: 'flashcard' | 'quiz' | 'match_pairs' | 'audio_quiz' | 'kana_input' | 'sentence_order' | 'kanji_challenge' | 'survival_60s';
+      score?: number;
+      correct_count?: number;
+      total_questions?: number;
+    }): Promise<QuestSubmitResult> {
+      const res = await request<{ data: QuestSubmitResult }>('/quests/submit', 'POST', payload, true);
+      const user = getLs<User | null>(LS_KEYS.USER, null);
+      if (user && typeof res.data?.new_total_xp === 'number') {
+        setLs(LS_KEYS.USER, { ...user, xp: res.data.new_total_xp, streak: res.data.streak ?? user.streak });
+      }
+      return res.data;
     }
   },
 

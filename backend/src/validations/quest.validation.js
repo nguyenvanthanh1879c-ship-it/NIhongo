@@ -2,7 +2,7 @@
  * Kiểm tra dữ liệu nộp bài tập / làm Quest
  */
 export const validateQuestSubmit = (req, res, next) => {
-  const { activity_type, answers } = req.body;
+  const { activity_type, answers, lesson_id } = req.body;
 
   const validActivities = [
     'flashcard', 'quiz', 'match_pairs', 'audio_quiz', 
@@ -17,8 +17,8 @@ export const validateQuestSubmit = (req, res, next) => {
     });
   }
 
-  if (activity_type === 'quiz' || activity_type === 'grammar') {
-    if (!answers || typeof answers !== 'object') {
+  if (activity_type === 'grammar' || lesson_id !== undefined) {
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
       return res.status(400).json({
         success: false,
         message: 'Dữ liệu câu trả lời (answers) không hợp lệ.'

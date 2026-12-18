@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Shuffle
 } from 'lucide-react';
-import { VocabularyWord, JLPTLevel } from '../types';
+import { VocabularyWord, JLPTLevel, NotebookItem } from '../types';
 import { JLPT_LEVELS, VOCAB_TOPICS } from '../data/constants';
 import { api } from '../services/api';
 import { AudioButton } from '../components/common/AudioButton';
@@ -26,6 +26,8 @@ const FLASHCARD_TOPICS = [
 export const FlashcardsPage: React.FC = () => {
   const [selectedTopic, setSelectedTopic] = useState<string>('all');
   const [selectedLevel, setSelectedLevel] = useState<JLPTLevel | 'all'>('all');
+  const [onlyDueToday, setOnlyDueToday] = useState<boolean>(false);
+  const [notebookItems, setNotebookItems] = useState<NotebookItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [sessionCompleted, setSessionCompleted] = useState(false);
@@ -38,10 +40,27 @@ export const FlashcardsPage: React.FC = () => {
   const [vocabulary,setVocabulary]=useState<VocabularyWord[]>([]);
   const [dataError,setDataError]=useState('');
   const [dataLoading,setDataLoading]=useState(true);
-  useEffect(()=>{let active=true;api.dictionary.search().then(v=>{if(active)setVocabulary(v);}).catch(e=>{if(active)setDataError(e.message);}).finally(()=>{if(active)setDataLoading(false);});return()=>{active=false;};},[]);
+  useEffect(()=>{let active=true;api.dictionary.search().then(v=>{if(active)setVocabulary(v);}).catch(e=>{if(active)setDataError(e.message);}).finally(()=>{if(active)setDataLoading(false);});api.notebook.fetchNotebook('vocab').then(items=>{if(active)setNotebookItems(items);}).catch(()=>{});return()=>{active=false;};},[]);
+
+  const dueWordIds = useMemo(() => {
+    const now = Date.now();
+    const ids = new Set<number>();
+    notebookItems.forEach(item => {
+      const wid = item.word_id ?? item.item_id;
+      if (!wid) return;
+      const isDue = !item.next_review_at || new Date(item.next_review_at).getTime() <= now || item.status === 'new';
+      if (isDue) ids.add(wid);
+    });
+    return ids;
+  }, [notebookItems]);
+
   // Filtered vocabulary list
   const filteredWords = useMemo(() => {
     let list = [...vocabulary];
+
+    if (onlyDueToday) {
+      list = list.filter(w => dueWordIds.has(w.id));
+    }
 
     if (selectedLevel !== 'all') {
       list = list.filter(w => w.jlpt_level === selectedLevel);
@@ -55,7 +74,7 @@ export const FlashcardsPage: React.FC = () => {
     }
 
     return list;
-  }, [selectedTopic, selectedLevel, vocabulary]);
+  }, [selectedTopic, selectedLevel, onlyDueToday, dueWordIds, vocabulary]);
 
   const [activeDeck, setActiveDeck] = useState<VocabularyWord[]>(filteredWords);
 
@@ -67,7 +86,7 @@ export const FlashcardsPage: React.FC = () => {
     setResults({ memorized: 0, hard: 0, learning: 0 });
   }, [filteredWords]);
 
-  const { gainXp, triggerCelebration } = useGamification();
+  const { gainXp, applyServerXp, refreshDailyQuests, refreshAchievements, triggerCelebration } = useGamification();
   const {record}=useStudy();
   const { showToast } = useToast();
 
@@ -84,12 +103,17 @@ export const FlashcardsPage: React.FC = () => {
   }, []);
 
   const handleNextCard = useCallback((rating?: 'memorized' | 'hard' | 'learning') => {
+    let nextResults = results;
     if (rating && currentWord) {
-      setResults(prev => ({
-        ...prev,
-        [rating]: prev[rating] + 1
-      }));
+      nextResults = {
+        ...results,
+        [rating]: results[rating] + 1
+      };
+      setResults(nextResults);
       record({kind:'word',title:`Flashcard: ${currentWord.word} · ${rating==='memorized'?'Đã nhớ':rating==='hard'?'Khó':'Đang học'}`,wordId:currentWord.id,rating});
+      void api.notebook.saveWord(currentWord, rating).then(() => {
+        return api.notebook.fetchNotebook('vocab').then(items => setNotebookItems(items));
+      }).catch(() => {});
     }
 
     if (currentIndex + 1 < activeDeck.length) {
@@ -98,9 +122,23 @@ export const FlashcardsPage: React.FC = () => {
     } else {
       setSessionCompleted(true);
       triggerCelebration();
-      gainXp(40, 'Hoàn thành phiên học Flashcard!');
+      if (localStorage.getItem('nihongo_quest_token')) {
+        void api.quests.submitSession({
+          activity_type: 'flashcard',
+          correct_count: nextResults.memorized,
+          total_questions: activeDeck.length
+        }).then(res => {
+          applyServerXp(res.new_total_xp, res.xp_earned, 'Hoàn thành phiên học Flashcard!', res.streak);
+          void refreshDailyQuests();
+          void refreshAchievements();
+        }).catch(() => {
+          gainXp(40, 'Hoàn thành phiên học Flashcard!');
+        });
+      } else {
+        gainXp(40, 'Hoàn thành phiên học Flashcard!');
+      }
     }
-  }, [currentIndex, activeDeck.length, currentWord, gainXp, triggerCelebration, record]);
+  }, [currentIndex, activeDeck.length, currentWord, results, gainXp, applyServerXp, refreshDailyQuests, refreshAchievements, triggerCelebration, record]);
 
   const handlePrevCard = useCallback(() => {
     if (currentIndex > 0) {
@@ -222,14 +260,28 @@ export const FlashcardsPage: React.FC = () => {
             ))}
           </div>
 
-          <button
-            onClick={shuffleDeck}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
-            title="Trộn ngẫu nhiên thứ tự thẻ"
-          >
-            <Shuffle size={14} className="text-slate-500" />
-            <span>Trộn thẻ</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setOnlyDueToday(prev => !prev)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl transition border ${
+                onlyDueToday
+                  ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+              }`}
+              title="Lọc các từ đến lịch ôn tập SRS hôm nay"
+            >
+              <span>Cần ôn hôm nay ({dueWordIds.size})</span>
+            </button>
+
+            <button
+              onClick={shuffleDeck}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition"
+              title="Trộn ngẫu nhiên thứ tự thẻ"
+            >
+              <Shuffle size={14} className="text-slate-500" />
+              <span>Trộn thẻ</span>
+            </button>
+          </div>
         </div>
 
         {/* Chủ đề cuộn ngang */}
@@ -413,9 +465,13 @@ export const FlashcardsPage: React.FC = () => {
         </div>
       ) : activeDeck.length === 0 ? (
         <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-xs text-center py-12">
-          <p className="text-slate-500 text-sm">Không tìm thấy từ vựng nào trong chủ đề này.</p>
+          <p className="text-slate-500 text-sm">
+            {onlyDueToday
+              ? 'Không có từ nào đến hạn ôn tập hôm nay.'
+              : 'Không tìm thấy từ vựng nào trong chủ đề này.'}
+          </p>
           <button
-            onClick={() => { setSelectedTopic('all'); setSelectedLevel('all'); }}
+            onClick={() => { setSelectedTopic('all'); setSelectedLevel('all'); setOnlyDueToday(false); }}
             className="mt-4 px-4 py-2 bg-red-600 text-white text-xs font-bold rounded-xl"
           >
             Xem tất cả từ vựng

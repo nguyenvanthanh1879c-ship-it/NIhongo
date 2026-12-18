@@ -5,12 +5,31 @@ export const createRateLimiter = ({
   windowMs = 60 * 1000,
   max = 30,
   keyFn = (req) => req.ip || req.socket?.remoteAddress || 'unknown',
-  message = 'Quá nhiều yêu cầu, vui lòng thử lại sau.'
+  message = 'Quá nhiều yêu cầu, vui lòng thử lại sau.',
+  cleanupIntervalMs = Math.max(windowMs, 60 * 1000),
+  maxEntries = 5000
 } = {}) => {
   const hits = new Map();
 
+  const prune = (now = Date.now()) => {
+    for (const [k, entry] of hits.entries()) {
+      if (now >= entry.resetAt) {
+        hits.delete(k);
+      }
+    }
+  };
+
+  const cleanupTimer = setInterval(() => prune(), cleanupIntervalMs);
+  if (typeof cleanupTimer.unref === 'function') {
+    cleanupTimer.unref();
+  }
+
   const middleware = (req, res, next) => {
     const now = Date.now();
+    if (hits.size > maxEntries) {
+      prune(now);
+    }
+
     const key = String(keyFn(req));
     const entry = hits.get(key);
 
@@ -33,6 +52,9 @@ export const createRateLimiter = ({
   };
 
   middleware._clear = () => hits.clear();
+  middleware._prune = prune;
+  middleware._size = () => hits.size;
+  middleware._stop = () => clearInterval(cleanupTimer);
   return middleware;
 };
 

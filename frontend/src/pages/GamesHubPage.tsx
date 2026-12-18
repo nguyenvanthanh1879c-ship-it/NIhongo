@@ -15,6 +15,7 @@ import {
 import { useGamification } from '../context/GamificationContext';
 import { useToast } from '../context/ToastContext';
 import { AudioButton } from '../components/common/AudioButton';
+import { api } from '../services/api';
 
 type GameMode =
   | 'menu'
@@ -179,9 +180,43 @@ function shuffle<T>(list: readonly T[]): T[] {
 
 export const GamesHubPage: React.FC = () => {
   const [activeGame, setActiveGame] = useState<GameMode>('menu');
-  const { gainXp, triggerCelebration, incrementQuestProgress } = useGamification();
+  const {
+    gainXp,
+    applyServerXp,
+    refreshDailyQuests,
+    refreshAchievements,
+    triggerCelebration,
+    incrementQuestProgress
+  } = useGamification();
   const { showToast } = useToast();
   const gameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const submitGameSession = useCallback(async (
+    activityType: 'quiz' | 'match_pairs' | 'audio_quiz' | 'kana_input' | 'sentence_order' | 'kanji_challenge' | 'survival_60s',
+    opts: { score?: number; correctCount?: number; totalQuestions?: number; fallbackXp: number; reason: string }
+  ) => {
+    if (localStorage.getItem('nihongo_quest_token')) {
+      try {
+        const res = await api.quests.submitSession({
+          activity_type: activityType,
+          score: opts.score,
+          correct_count: opts.correctCount,
+          total_questions: opts.totalQuestions
+        });
+        applyServerXp(res.new_total_xp, res.xp_earned, opts.reason, res.streak);
+        if (res.unlocked_achievements && res.unlocked_achievements.length > 0) {
+          res.unlocked_achievements.forEach(a => showToast(`Mở khóa huy hiệu mới: ${a.title}!`, 'success'));
+        }
+        void refreshDailyQuests();
+        void refreshAchievements();
+        return;
+      } catch {
+        // Fallback cục bộ khi mạng gián đoạn
+      }
+    }
+    gainXp(opts.fallbackXp, opts.reason);
+    incrementQuestProgress('quest_3', 1);
+  }, [applyServerXp, refreshDailyQuests, refreshAchievements, gainXp, incrementQuestProgress, showToast]);
 
   const clearPendingTimer = useCallback(() => {
     if (gameTimerRef.current) {
@@ -217,10 +252,14 @@ export const GamesHubPage: React.FC = () => {
     } else {
       setQuizFinished(true);
       triggerCelebration();
-      gainXp(quizScore + 20, 'Hoàn thành Quiz Từ Vựng N5!');
-      incrementQuestProgress('quest_3', 1);
+      void submitGameSession('quiz', {
+        correctCount: Math.round(quizScore / 25),
+        totalQuestions: quizQuestions.length,
+        fallbackXp: quizScore + 20,
+        reason: 'Hoàn thành Quiz Từ Vựng N5!'
+      });
     }
-  }, [quizIndex, quizQuestions.length, quizScore, gainXp, triggerCelebration, incrementQuestProgress]);
+  }, [quizIndex, quizQuestions.length, quizScore, submitGameSession, triggerCelebration]);
 
   const handleAnswerQuiz = useCallback((optionIdx: number) => {
     if (selectedQuizOption !== null) return;
@@ -287,8 +326,13 @@ export const GamesHubPage: React.FC = () => {
         gameTimerRef.current = setTimeout(() => {
           setMatchFinished(true);
           triggerCelebration();
-          gainXp(100, 'Chiến thắng trò chơi Ghép Cặp!');
-          incrementQuestProgress('quest_3', 1);
+          void submitGameSession('match_pairs', {
+            score: 100,
+            correctCount: 6,
+            totalQuestions: 6,
+            fallbackXp: 100,
+            reason: 'Chiến thắng trò chơi Ghép Cặp!'
+          });
         }, 300);
       }
     } else {
@@ -322,10 +366,14 @@ export const GamesHubPage: React.FC = () => {
     } else {
       setListenFinished(true);
       triggerCelebration();
-      gainXp(listenScore + 20, 'Hoàn thành thử thách Nghe & Chọn');
-      incrementQuestProgress('quest_3', 1);
+      void submitGameSession('audio_quiz', {
+        correctCount: Math.round(listenScore / 25),
+        totalQuestions: listenQuestions.length,
+        fallbackXp: listenScore + 20,
+        reason: 'Hoàn thành thử thách Nghe & Chọn'
+      });
     }
-  }, [listenIndex, listenQuestions.length, listenScore, gainXp, triggerCelebration, incrementQuestProgress]);
+  }, [listenIndex, listenQuestions.length, listenScore, submitGameSession, triggerCelebration]);
 
   const handleAnswerListen = useCallback((idx: number) => {
     if (selectedListenOpt !== null) return;
@@ -377,10 +425,15 @@ export const GamesHubPage: React.FC = () => {
       if (kanaIndex < kanaQuestions.length - 1) {
         setKanaIndex(i => i + 1);
       } else {
+        const finalKanaScore = isCorrect ? kanaScore + 25 : kanaScore;
         setKanaFinished(true);
         triggerCelebration();
-        gainXp(isCorrect ? kanaScore + 25 : kanaScore, 'Hoàn thành game Điền Hiragana');
-        incrementQuestProgress('quest_3', 1);
+        void submitGameSession('kana_input', {
+          correctCount: Math.round(finalKanaScore / 25),
+          totalQuestions: kanaQuestions.length,
+          fallbackXp: finalKanaScore,
+          reason: 'Hoàn thành game Điền Hiragana'
+        });
       }
     }, 1400);
   };
@@ -450,8 +503,12 @@ export const GamesHubPage: React.FC = () => {
       } else {
         setSentenceFinished(true);
         triggerCelebration();
-        gainXp(nextScore, 'Hoàn thành game Sắp Xếp Câu');
-        incrementQuestProgress('quest_3', 1);
+        void submitGameSession('sentence_order', {
+          correctCount: Math.round(nextScore / 35),
+          totalQuestions: sentenceQuestions.length,
+          fallbackXp: nextScore,
+          reason: 'Hoàn thành game Sắp Xếp Câu'
+        });
       }
     }, 1400);
   };
@@ -481,10 +538,14 @@ export const GamesHubPage: React.FC = () => {
     } else {
       setKanjiQFinished(true);
       triggerCelebration();
-      gainXp(kanjiQScore + 20, 'Hoàn thành Kanji Challenge');
-      incrementQuestProgress('quest_3', 1);
+      void submitGameSession('kanji_challenge', {
+        correctCount: Math.round(kanjiQScore / 25),
+        totalQuestions: kanjiQuestions.length,
+        fallbackXp: kanjiQScore + 20,
+        reason: 'Hoàn thành Kanji Challenge'
+      });
     }
-  }, [kanjiQIndex, kanjiQuestions.length, kanjiQScore, gainXp, triggerCelebration, incrementQuestProgress]);
+  }, [kanjiQIndex, kanjiQuestions.length, kanjiQScore, submitGameSession, triggerCelebration]);
 
   const handleKanjiAnswer = useCallback((idx: number) => {
     if (selectedKanjiOpt !== null) return;
@@ -527,12 +588,17 @@ export const GamesHubPage: React.FC = () => {
       const doneTimer = setTimeout(() => {
         setSurvivalActive(false);
         triggerCelebration();
-        gainXp(finalScore * 10, `Hoàn thành Sinh Tồn 60s (${finalScore} câu đúng)`);
-        incrementQuestProgress('quest_3', 1);
+        void submitGameSession('survival_60s', {
+          score: finalScore * 10,
+          correctCount: finalScore,
+          totalQuestions: Math.max(finalScore, 1),
+          fallbackXp: finalScore * 10,
+          reason: `Hoàn thành Sinh Tồn 60s (${finalScore} câu đúng)`
+        });
       }, 0);
       return () => clearTimeout(doneTimer);
     }
-  }, [survivalActive, survivalTime, activeGame, gainXp, incrementQuestProgress, triggerCelebration]);
+  }, [survivalActive, survivalTime, activeGame, submitGameSession, triggerCelebration]);
 
   const startSurvival = () => {
     const shuffled = shuffle(SURVIVAL_BANK);

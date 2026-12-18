@@ -14,21 +14,33 @@ export const getDailyQuests = async (req, res, next) => {
 
 export const submitQuiz = async (req, res, next) => {
   try {
-    const { lesson_id, answers, activity_type } = req.body;
+    const { lesson_id, answers, activity_type, score, correct_count, total_questions } = req.body;
+    const type = activity_type || 'grammar';
 
-    if (!lesson_id) {
-      return res.status(400).json({
-        success: false,
-        message: 'Vui lòng cung cấp lesson_id.'
+    let result;
+    if (type === 'grammar' || lesson_id !== undefined) {
+      if (!lesson_id) {
+        return res.status(400).json({
+          success: false,
+          message: 'Vui lòng cung cấp lesson_id.'
+        });
+      }
+
+      result = await questService.submitExerciseAnswersService({
+        userId: req.user.id,
+        lessonId: Number(lesson_id),
+        answers,
+        activityType: type
+      });
+    } else {
+      result = await questService.submitActivitySessionService({
+        userId: req.user.id,
+        activityType: type,
+        score,
+        correctCount: correct_count,
+        totalQuestions: total_questions
       });
     }
-
-    const result = await questService.submitExerciseAnswersService({
-      userId: req.user.id,
-      lessonId: Number(lesson_id),
-      answers,
-      activityType: activity_type || 'grammar'
-    });
 
     return res.json({
       success: true,

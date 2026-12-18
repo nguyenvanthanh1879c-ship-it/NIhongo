@@ -1,4 +1,5 @@
 import { getDb } from '../config/db.js';
+import { checkAndUnlockAchievements } from './achievement.service.js';
 
 /**
  * Lấy danh sách nhiệm vụ hàng ngày (Daily Quests)
@@ -23,7 +24,9 @@ export const getDailyQuestsService = async (userId) => {
     [userId]
   );
 
-  const perfectSessions = perfectCount[0]?.count || 0;
+  const sessionsToday = Number(sessionCount[0]?.count || 0);
+  const notebookToday = Number(notebookCount[0]?.count || 0);
+  const perfectSessions = Number(perfectCount[0]?.count || 0);
 
   const quests = [
     {
@@ -31,18 +34,18 @@ export const getDailyQuestsService = async (userId) => {
       title: 'Học tập kiên trì',
       description: 'Hoàn thành ít nhất 1 bài tập trắc nghiệm hoặc phiên ôn tập trong ngày.',
       target: 1,
-      current: sessionCount[0]?.count || 0,
+      current: Math.min(sessionsToday, 1),
       xp_reward: 30,
-      completed: (sessionCount[0]?.count || 0) >= 1
+      completed: sessionsToday >= 1
     },
     {
       id: 'quest_notebook_save',
       title: 'Nhà sưu tầm từ vựng',
       description: 'Lưu ít nhất 2 từ vựng mới vào sổ tay hôm nay.',
       target: 2,
-      current: notebookCount[0]?.count || 0,
+      current: Math.min(notebookToday, 2),
       xp_reward: 20,
-      completed: (notebookCount[0]?.count || 0) >= 2
+      completed: notebookToday >= 2
     },
     {
       id: 'quest_accuracy_master',
@@ -59,7 +62,7 @@ export const getDailyQuestsService = async (userId) => {
 };
 
 /**
- * Cơ chế Anti-Cheat: Chấm điểm bài tập & tính XP hoàn toàn tại Server
+ * Cơ chế Anti-Cheat: Chấm điểm bài tập ngữ pháp & tính XP hoàn toàn tại Server
  */
 export const submitExerciseAnswersService = async ({ userId, lessonId, answers = {}, activityType = 'grammar' }) => {
   const db = getDb();
@@ -67,7 +70,7 @@ export const submitExerciseAnswersService = async ({ userId, lessonId, answers =
 
   // Lấy đáp án chuẩn xác từ database (Client không thể can thiệp)
   const { rows: exercises } = await db.query(
-    'SELECT id, correct_option, explanation FROM grammar_exercises WHERE lesson_id = $1',
+    'SELECT id, correct_option, explanation FROM grammar_exercises WHERE lesson_id = $1 ORDER BY id ASC',
     [lessonId]
   );
 
@@ -108,19 +111,14 @@ export const submitExerciseAnswersService = async ({ userId, lessonId, answers =
     [userId, activityType, scorePercent, xpEarned]
   );
 
-  // 2. Cập nhật XP và Streak an toàn cho người dùng
+  // 2. Cập nhật XP an toàn cho người dùng
   await db.query(
     'UPDATE users SET xp = xp + $1 WHERE id = $2',
     [xpEarned, userId]
   );
 
   // 3. Kiểm tra và mở khóa huy hiệu tự động nếu đủ điều kiện
-  if (scorePercent === 100) {
-    await db.query(
-      'INSERT INTO user_achievements (user_id, achievement_id) VALUES ($1, 1) ON CONFLICT (user_id, achievement_id) DO NOTHING',
-      [userId]
-    );
-  }
+  const unlockedAchievements = await checkAndUnlockAchievements(userId).catch(() => []);
 
   const { rows: userRow } = await db.query('SELECT xp, streak FROM users WHERE id = $1', [userId]);
 
@@ -131,7 +129,67 @@ export const submitExerciseAnswersService = async ({ userId, lessonId, answers =
     xp_earned: xpEarned,
     new_total_xp: userRow[0]?.xp || 0,
     streak: userRow[0]?.streak || 1,
+    unlocked_achievements: unlockedAchievements,
     details: results
+  };
+};
+
+/**
+ * Ghi nhận phiên học / mini-game (Flashcard, Quiz, Match Pairs, Listening, Kana, Sentence, Kanji, Survival 60s)
+ */
+export const submitActivitySessionService = async ({
+  userId,
+  activityType,
+  score = 0,
+  correctCount = 0,
+  totalQuestions = 0
+}) => {
+  const db = getDb();
+  if (!db) throw new Error('Cơ sở dữ liệu đang ngoại tuyến.');
+
+  const safeTotal = Math.max(0, Math.min(Math.floor(Number(totalQuestions) || 0), 200));
+  const safeCorrect = Math.max(0, Math.min(Math.floor(Number(correctCount) || 0), safeTotal || 200));
+
+  let storedScore;
+  let rawXp;
+
+  if (activityType === 'survival_60s') {
+    // Survival lưu điểm trực tiếp (ví dụ: số câu đúng * 10, tối đa 500) để so sánh với huy hiệu SURVIVOR_60 (> 100 điểm)
+    storedScore = Math.max(0, Math.min(Math.floor(Number(score) || safeCorrect * 10), 500));
+    rawXp = storedScore;
+  } else {
+    storedScore = safeTotal > 0
+      ? Math.round((safeCorrect / safeTotal) * 100)
+      : Math.max(0, Math.min(Math.floor(Number(score) || 0), 100));
+    rawXp = safeTotal > 0
+      ? safeCorrect * 15 + (storedScore >= 80 ? 25 : 0)
+      : Math.round(storedScore * 0.8) + 20;
+  }
+
+  const xpEarned = Math.min(Math.max(rawXp, 10), 150);
+
+  await db.query(
+    'INSERT INTO study_sessions (user_id, activity_type, score, xp_earned) VALUES ($1, $2, $3, $4)',
+    [userId, activityType, storedScore, xpEarned]
+  );
+
+  await db.query(
+    'UPDATE users SET xp = xp + $1 WHERE id = $2',
+    [xpEarned, userId]
+  );
+
+  const unlockedAchievements = await checkAndUnlockAchievements(userId).catch(() => []);
+  const { rows: userRow } = await db.query('SELECT xp, streak FROM users WHERE id = $1', [userId]);
+
+  return {
+    activity_type: activityType,
+    total_questions: safeTotal,
+    correct_count: safeCorrect,
+    score_percent: storedScore,
+    xp_earned: xpEarned,
+    new_total_xp: userRow[0]?.xp || 0,
+    streak: userRow[0]?.streak || 1,
+    unlocked_achievements: unlockedAchievements
   };
 };
 

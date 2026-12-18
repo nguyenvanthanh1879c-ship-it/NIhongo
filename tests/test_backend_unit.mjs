@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { createRateLimiter } from '../backend/src/middlewares/rateLimit.middleware.js';
 import { validateRegister, validateLogin } from '../backend/src/validations/auth.validation.js';
 import { validateDictSearch } from '../backend/src/validations/dict.validation.js';
+import { validateQuestSubmit } from '../backend/src/validations/quest.validation.js';
+import { computeNextReviewIntervalDays } from '../backend/src/services/user.service.js';
+import { evaluateEligibleAchievements } from '../backend/src/services/achievement.service.js';
 
 function mockRes() {
   const headers = {};
@@ -76,4 +79,54 @@ function mockRes() {
   assert.equal(clampLimit(25), 25, 'TC-AUTO-10d normal value');
 }
 
-console.log('PASS test_backend_unit: 4/4 testcases (TC-AUTO-07 -> TC-AUTO-10)');
+// TC-AUTO-11: Rate limiter dọn dẹp key hết hạn (_prune)
+{
+  const limiter = createRateLimiter({ windowMs: 1000, max: 5 });
+  limiter({ ip: '10.0.0.1' }, mockRes(), () => {});
+  limiter({ ip: '10.0.0.2' }, mockRes(), () => {});
+  assert.equal(limiter._size(), 2, 'TC-AUTO-11a should track 2 keys');
+  limiter._prune(Date.now() + 2000);
+  assert.equal(limiter._size(), 0, 'TC-AUTO-11b should prune expired keys');
+  limiter._stop();
+}
+
+// TC-AUTO-12: SRS next_review_at interval computation
+{
+  assert.equal(computeNextReviewIntervalDays('new'), 0, 'TC-AUTO-12a new -> 0 days');
+  assert.equal(computeNextReviewIntervalDays('hard'), 1, 'TC-AUTO-12b hard -> 1 day');
+  assert.equal(computeNextReviewIntervalDays('learning'), 3, 'TC-AUTO-12c learning -> 3 days');
+  assert.equal(computeNextReviewIntervalDays('memorized'), 7, 'TC-AUTO-12d memorized -> 7 days');
+}
+
+// TC-AUTO-13: Auto-unlock achievements logic (5 huy hiệu)
+{
+  const none = evaluateEligibleAchievements({});
+  assert.deepEqual(none, [], 'TC-AUTO-13a no achievements initially');
+
+  const all = evaluateEligibleAchievements({
+    streak: 3,
+    totalSessions: 1,
+    notebookTotal: 10,
+    kanjiNotebookCount: 5,
+    kanjiMasterSessions: 0,
+    survivorHighScoreSessions: 1
+  });
+  assert.deepEqual(
+    all,
+    ['FIRST_STEP', 'STREAK_3', 'VOCAB_MASTER_10', 'KANJI_HERO', 'SURVIVOR_60'],
+    'TC-AUTO-13b all 5 achievements unlocked'
+  );
+}
+
+// TC-AUTO-14: validateQuestSubmit cho grammar và mini-games
+{
+  const badGrammar = mockRes();
+  validateQuestSubmit({ body: { activity_type: 'grammar', lesson_id: 1 } }, badGrammar, () => assert.fail('Should require answers'));
+  assert.equal(badGrammar.statusCode, 400, 'TC-AUTO-14a grammar requires answers');
+
+  let gameOk = false;
+  validateQuestSubmit({ body: { activity_type: 'survival_60s', score: 120 } }, mockRes(), () => { gameOk = true; });
+  assert.equal(gameOk, true, 'TC-AUTO-14b game session submit passes validation');
+}
+
+console.log('PASS test_backend_unit: 8/8 testcases (TC-AUTO-07 -> TC-AUTO-14)');

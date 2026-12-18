@@ -2,9 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { CheckCircle2, XCircle, Sparkles } from 'lucide-react';
 import { GrammarLesson, JLPTLevel } from '../types';
 import { api } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { useGamification } from '../context/GamificationContext';
 import { useStudy } from '../context/StudyContext';
 import { useToast } from '../context/ToastContext';
+
+interface ExerciseFeedback {
+  is_correct: boolean;
+  correct_answer: string;
+  explanation?: string;
+}
 
 export const GrammarPage: React.FC = () => {
   const [lessons, setLessons] = useState<GrammarLesson[]>([]);
@@ -12,19 +19,27 @@ export const GrammarPage: React.FC = () => {
   const [activeLessonId, setActiveLessonId] = useState<number>(1);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, string>>({});
   const [submittedExercises, setSubmittedExercises] = useState<Record<number, boolean>>({});
+  const [exerciseResults, setExerciseResults] = useState<Record<number, ExerciseFeedback>>({});
+  const [submitting, setSubmitting] = useState(false);
 
-  const { gainXp, triggerCelebration } = useGamification();
+  const { openAuthModal } = useAuth();
+  const { gainXp, applyServerXp, refreshDailyQuests, refreshAchievements, triggerCelebration } = useGamification();
   const { showToast } = useToast();
-  const {record}=useStudy();
+  const { record } = useStudy();
 
-  const [loading,setLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     let active = true;
-    setLoading(true); setLessons([]); setSelectedAnswers({}); setSubmittedExercises({});
+    setLoading(true);
+    setLessons([]);
+    setSelectedAnswers({});
+    setSubmittedExercises({});
+    setExerciseResults({});
     api.grammar.getList(selectedLevel).then(items => {
       if (!active) return;
-      setLessons(items); setActiveLessonId(items[0]?.id ?? 0);
-    }).catch(() => { if(active) setLessons([]); }).finally(() => { if(active) setLoading(false); });
+      setLessons(items);
+      setActiveLessonId(items[0]?.id ?? 0);
+    }).catch(() => { if (active) setLessons([]); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [selectedLevel]);
   const activeLesson = lessons.find(l => l.id === activeLessonId) || lessons[0];
@@ -34,20 +49,116 @@ export const GrammarPage: React.FC = () => {
     setSelectedAnswers(prev => ({ ...prev, [exerciseIdx]: option }));
   };
 
-  const handleCheckAnswer = (exerciseIdx: number, correctOption: string) => {
-    if(submittedExercises[exerciseIdx])return;
-    const userChoice = selectedAnswers[exerciseIdx];
-    if (!userChoice) {
-      showToast('Vui lòng chọn một đáp án trước khi kiểm tra!', 'info');
+  const handleSubmitLessonExercises = async () => {
+    if (!activeLesson?.exercises?.length || submitting) return;
+    const exercises = activeLesson.exercises;
+
+    const allAnswered = exercises.every((_, idx) => Boolean(selectedAnswers[idx]));
+    if (!allAnswered) {
+      showToast('Vui lòng chọn đáp án cho tất cả câu hỏi trước khi nộp bài!', 'info');
       return;
     }
 
-    setSubmittedExercises(prev => ({ ...prev, [exerciseIdx]: true }));
-    record({kind:'grammar',title:`Ngữ pháp: ${activeLesson?.title||selectedLevel}`,correct:userChoice===correctOption?1:0,total:1});
+    const hasToken = Boolean(localStorage.getItem('nihongo_quest_token'));
+    const hasServerIds = exercises.every(ex => typeof ex.id === 'number');
 
-    if (userChoice === correctOption) {
+    // Chấm điểm Anti-Cheat phía Server qua POST /api/quests/submit khi đã đăng nhập
+    if (hasToken && hasServerIds) {
+      setSubmitting(true);
+      try {
+        const payloadAnswers: Record<number, string> = {};
+        exercises.forEach((ex, idx) => {
+          if (typeof ex.id === 'number') {
+            payloadAnswers[ex.id] = selectedAnswers[idx];
+          }
+        });
+
+        const result = await api.quests.submitGrammar(activeLesson.id, payloadAnswers);
+        const nextSubmitted: Record<number, boolean> = {};
+        const nextResults: Record<number, ExerciseFeedback> = {};
+
+        exercises.forEach((ex, idx) => {
+          nextSubmitted[idx] = true;
+          const detail = result.details?.find(d => d.exercise_id === ex.id);
+          if (detail) {
+            nextResults[idx] = {
+              is_correct: detail.is_correct,
+              correct_answer: detail.correct_answer,
+              explanation: detail.explanation
+            };
+          }
+        });
+
+        setSubmittedExercises(nextSubmitted);
+        setExerciseResults(nextResults);
+        record({
+          kind: 'grammar',
+          title: `Ngữ pháp: ${activeLesson.title || selectedLevel}`,
+          correct: result.correct_count,
+          total: result.total_questions
+        });
+
+        if (result.score_percent >= 80) {
+          triggerCelebration();
+        }
+        applyServerXp(
+          result.new_total_xp,
+          result.xp_earned,
+          `Hoàn thành bài tập ngữ pháp (${result.correct_count}/${result.total_questions} câu đúng)`,
+          result.streak
+        );
+        if (result.unlocked_achievements && result.unlocked_achievements.length > 0) {
+          result.unlocked_achievements.forEach(a => {
+            showToast(`Mở khóa huy hiệu mới: ${a.title}!`, 'success');
+          });
+        }
+        void refreshDailyQuests();
+        void refreshAchievements();
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Không thể nộp bài kiểm tra lúc này.', 'error');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // Khách chưa đăng nhập nhưng server đã ẩn correct_option -> yêu cầu đăng nhập để chấm điểm
+    const canGradeLocally = exercises.every(ex => Boolean(ex.correct_option));
+    if (!canGradeLocally) {
+      showToast('Vui lòng đăng nhập để nộp bài và chấm điểm ngữ pháp!', 'info');
+      openAuthModal('login');
+      return;
+    }
+
+    // Chế độ khách / offline với dữ liệu mẫu
+    let correctCount = 0;
+    const nextSubmitted: Record<number, boolean> = {};
+    const nextResults: Record<number, ExerciseFeedback> = {};
+    exercises.forEach((ex, idx) => {
+      const userChoice = selectedAnswers[idx];
+      const correctOption = ex.correct_option || '';
+      const isCorrect = userChoice === correctOption;
+      if (isCorrect) correctCount += 1;
+      nextSubmitted[idx] = true;
+      nextResults[idx] = {
+        is_correct: isCorrect,
+        correct_answer: correctOption,
+        explanation: ex.explanation
+      };
+    });
+
+    setSubmittedExercises(nextSubmitted);
+    setExerciseResults(nextResults);
+    record({
+      kind: 'grammar',
+      title: `Ngữ pháp: ${activeLesson.title || selectedLevel}`,
+      correct: correctCount,
+      total: exercises.length
+    });
+
+    if (correctCount > 0) {
       triggerCelebration();
-      gainXp(20, 'Trả lời đúng bài tập ngữ pháp');
+      gainXp(correctCount * 20, `Hoàn thành bài tập ngữ pháp (${correctCount}/${exercises.length} câu đúng)`);
     } else {
       showToast('Chưa chính xác, hãy đọc kỹ phần giải thích nhé!', 'error');
     }
@@ -97,6 +208,7 @@ export const GrammarPage: React.FC = () => {
                 setActiveLessonId(lesson.id);
                 setSelectedAnswers({});
                 setSubmittedExercises({});
+                setExerciseResults({});
               }}
               className={`w-full p-4 rounded-2xl border text-left transition-all ${
                 activeLessonId === lesson.id
@@ -168,7 +280,7 @@ export const GrammarPage: React.FC = () => {
 
           {/* Bài tập củng cố tương tác */}
           {activeLesson.exercises && activeLesson.exercises.length > 0 && (
-            <div className="border-t border-slate-100 pt-6">
+            <div className="border-t border-slate-100 pt-6 space-y-4">
               <h4 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3 flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-purple-600" /> BÀI TẬP CỦNG CỐ KIẾN THỨC:
               </h4>
@@ -176,10 +288,13 @@ export const GrammarPage: React.FC = () => {
               {activeLesson.exercises.map((quiz, qIdx) => {
                 const userChoice = selectedAnswers[qIdx];
                 const isChecked = submittedExercises[qIdx];
-                const isCorrect = userChoice === quiz.correct_option;
+                const feedback = exerciseResults[qIdx];
+                const correctAnswer = feedback?.correct_answer || quiz.correct_option || '';
+                const isCorrect = feedback ? feedback.is_correct : userChoice === correctAnswer;
+                const explanationText = feedback?.explanation ?? quiz.explanation ?? '';
 
                 return (
-                  <div key={qIdx} className="p-5 bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
+                  <div key={quiz.id ?? qIdx} className="p-5 bg-slate-50 border border-slate-200 rounded-2xl space-y-4">
                     <p className="font-bold text-slate-900 text-sm">
                       Câu {qIdx + 1}: {quiz.question}
                     </p>
@@ -194,7 +309,7 @@ export const GrammarPage: React.FC = () => {
                           btnStyle = 'bg-purple-600 border-purple-600 text-white font-bold';
                         }
                         if (isChecked) {
-                          if (optKey === quiz.correct_option) {
+                          if (optKey === correctAnswer) {
                             btnStyle = 'bg-green-600 border-green-600 text-white font-bold';
                           } else if (isSelected && !isCorrect) {
                             btnStyle = 'bg-red-500 border-red-500 text-white font-bold';
@@ -204,7 +319,7 @@ export const GrammarPage: React.FC = () => {
                         return (
                           <button
                             key={optKey}
-                            disabled={isChecked}
+                            disabled={isChecked || submitting}
                             onClick={() => handleSelectOption(qIdx, optKey)}
                             className={`p-3 rounded-xl border text-left text-xs font-semibold transition flex items-center gap-2 ${btnStyle}`}
                           >
@@ -217,26 +332,28 @@ export const GrammarPage: React.FC = () => {
                       })}
                     </div>
 
-                    {!isChecked ? (
-                      <button
-                        onClick={() => handleCheckAnswer(qIdx, quiz.correct_option)}
-                        disabled={!userChoice}
-                        className="px-5 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white text-xs font-bold rounded-xl transition shadow-xs"
-                      >
-                        Kiểm tra kết quả
-                      </button>
-                    ) : (
+                    {isChecked && (
                       <div className={`p-3 rounded-xl text-xs font-medium ${isCorrect ? 'bg-green-50 text-green-900 border border-green-200' : 'bg-red-50 text-red-900 border border-red-200'}`}>
                         <div className="flex items-center gap-1.5 font-bold mb-1">
                           {isCorrect ? <CheckCircle2 className="w-4 h-4 text-green-600" /> : <XCircle className="w-4 h-4 text-red-600" />}
-                          <span>{isCorrect ? 'Chúc mừng! Đáp án chính xác (+20 XP)' : `Chưa đúng! Đáp án đúng là [${quiz.correct_option}]`}</span>
+                          <span>{isCorrect ? 'Chúc mừng! Đáp án chính xác' : `Chưa đúng! Đáp án đúng là [${correctAnswer}]`}</span>
                         </div>
-                        <p>{quiz.explanation}</p>
+                        {explanationText && <p>{explanationText}</p>}
                       </div>
                     )}
                   </div>
                 );
               })}
+
+              {!activeLesson.exercises.every((_, idx) => submittedExercises[idx]) && (
+                <button
+                  onClick={handleSubmitLessonExercises}
+                  disabled={submitting || !activeLesson.exercises.every((_, idx) => Boolean(selectedAnswers[idx]))}
+                  className="px-6 py-2.5 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white text-xs font-bold rounded-xl transition shadow-xs"
+                >
+                  {submitting ? 'Đang chấm điểm...' : 'Nộp bài & Kiểm tra kết quả'}
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -1,5 +1,27 @@
 import bcrypt from 'bcryptjs';
 import { getDb } from '../config/db.js';
+import { checkAndUnlockAchievements } from './achievement.service.js';
+
+const VALID_ITEM_TYPES = ['vocab', 'kanji', 'grammar'];
+const VALID_NOTEBOOK_STATUSES = ['new', 'hard', 'learning', 'memorized'];
+
+/**
+ * Công thức SRS tính số ngày tới lần ôn tập tiếp theo (next_review_at)
+ */
+export const computeNextReviewIntervalDays = (status = 'learning') => {
+  switch (status) {
+    case 'new':
+      return 0;
+    case 'hard':
+      return 1;
+    case 'learning':
+      return 3;
+    case 'memorized':
+      return 7;
+    default:
+      return 1;
+  }
+};
 
 export const addXpService = async (userId, amount, reason = 'Học tập') => {
   const db = getDb();
@@ -22,16 +44,68 @@ export const addXpService = async (userId, amount, reason = 'Học tập') => {
   };
 };
 
-export const getNotebookService = async (userId) => {
+export const getNotebookService = async (userId, { itemType = 'vocab', dueOnly = false } = {}) => {
   const db = getDb();
   if (!db) throw new Error('Cơ sở dữ liệu đang ngoại tuyến.');
 
+  const normalizedType = (itemType || 'vocab').toLowerCase().trim();
+  const allowedFilterTypes = [...VALID_ITEM_TYPES, 'all'];
+  if (!allowedFilterTypes.includes(normalizedType)) {
+    const err = new Error('Loại mục sổ tay (item_type) không hợp lệ. Chỉ chấp nhận: vocab, kanji, grammar, all.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const dueClause = dueOnly ? 'AND (un.next_review_at IS NULL OR un.next_review_at <= CURRENT_TIMESTAMP)' : '';
+
+  if (normalizedType === 'kanji') {
+    const { rows } = await db.query(`
+      SELECT un.*, k.character_kanji, k.on_reading, k.kun_reading, k.han_viet, k.meaning, k.stroke_count, k.radical, k.jlpt_level
+      FROM user_notebook un
+      JOIN kanji k ON un.item_id = k.id
+      WHERE un.user_id = $1 AND un.item_type = 'kanji' ${dueClause}
+      ORDER BY un.next_review_at ASC NULLS FIRST, un.updated_at DESC
+    `, [userId]);
+    return rows;
+  }
+
+  if (normalizedType === 'grammar') {
+    const { rows } = await db.query(`
+      SELECT un.*, g.title, g.structure, g.explanation, g.jlpt_level, g.order_num
+      FROM user_notebook un
+      JOIN grammar_lessons g ON un.item_id = g.id
+      WHERE un.user_id = $1 AND un.item_type = 'grammar' ${dueClause}
+      ORDER BY un.next_review_at ASC NULLS FIRST, un.updated_at DESC
+    `, [userId]);
+    return rows;
+  }
+
+  if (normalizedType === 'all') {
+    const { rows } = await db.query(`
+      SELECT
+        un.*,
+        v.word, v.reading, v.romaji, COALESCE(v.han_viet, k.han_viet) AS han_viet,
+        COALESCE(v.meaning, k.meaning, g.explanation) AS meaning,
+        COALESCE(v.jlpt_level, k.jlpt_level, g.jlpt_level) AS jlpt_level,
+        v.topic,
+        k.character_kanji, k.on_reading, k.kun_reading, k.stroke_count, k.radical,
+        g.title AS grammar_title, g.structure AS grammar_structure
+      FROM user_notebook un
+      LEFT JOIN vocabulary v ON un.item_type = 'vocab' AND un.item_id = v.id
+      LEFT JOIN kanji k ON un.item_type = 'kanji' AND un.item_id = k.id
+      LEFT JOIN grammar_lessons g ON un.item_type = 'grammar' AND un.item_id = g.id
+      WHERE un.user_id = $1 ${dueClause}
+      ORDER BY un.next_review_at ASC NULLS FIRST, un.updated_at DESC
+    `, [userId]);
+    return rows;
+  }
+
   const { rows: notebookItems } = await db.query(`
-    SELECT un.*, v.word, v.reading, v.romaji, v.han_viet, v.meaning, v.jlpt_level, v.topic
+    SELECT un.*, un.item_id AS word_id, v.word, v.reading, v.romaji, v.han_viet, v.meaning, v.jlpt_level, v.topic
     FROM user_notebook un
     JOIN vocabulary v ON un.item_id = v.id
-    WHERE un.user_id = $1 AND un.item_type = 'vocab'
-    ORDER BY un.updated_at DESC
+    WHERE un.user_id = $1 AND un.item_type = 'vocab' ${dueClause}
+    ORDER BY un.next_review_at ASC NULLS FIRST, un.updated_at DESC
   `, [userId]);
 
   return notebookItems;
@@ -41,18 +115,51 @@ export const saveToNotebookService = async ({ userId, itemId, itemType = 'vocab'
   const db = getDb();
   if (!db) throw new Error('Cơ sở dữ liệu đang ngoại tuyến.');
 
-  await db.query(`
-    INSERT INTO user_notebook (user_id, item_id, item_type, status, notes)
-    VALUES ($1, $2, $3, $4, $5)
+  const normalizedType = (itemType || 'vocab').toLowerCase().trim();
+  if (!VALID_ITEM_TYPES.includes(normalizedType)) {
+    const err = new Error('Loại mục sổ tay (item_type) không hợp lệ.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const normalizedStatus = (status || 'learning').toLowerCase().trim();
+  if (!VALID_NOTEBOOK_STATUSES.includes(normalizedStatus)) {
+    const err = new Error('Trạng thái học (status) không hợp lệ.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const numericItemId = Number(itemId);
+  if (!Number.isInteger(numericItemId) || numericItemId <= 0) {
+    const err = new Error('item_id không hợp lệ.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const intervalDays = computeNextReviewIntervalDays(normalizedStatus);
+
+  const { rows } = await db.query(`
+    INSERT INTO user_notebook (user_id, item_id, item_type, status, notes, review_count, next_review_at)
+    VALUES ($1, $2, $3, $4, $5, 1, CURRENT_TIMESTAMP + ($6 * INTERVAL '1 day'))
     ON CONFLICT (user_id, item_type, item_id)
     DO UPDATE SET
       status = EXCLUDED.status,
       notes = EXCLUDED.notes,
       review_count = user_notebook.review_count + 1,
+      next_review_at = CURRENT_TIMESTAMP + ($6 * INTERVAL '1 day'),
       updated_at = CURRENT_TIMESTAMP
-  `, [userId, itemId, itemType, status, notes]);
+    RETURNING id, next_review_at, review_count, status
+  `, [userId, numericItemId, normalizedType, normalizedStatus, notes, intervalDays]);
 
-  return { success: true };
+  const unlockedAchievements = await checkAndUnlockAchievements(userId).catch(() => []);
+
+  return {
+    success: true,
+    next_review_at: rows[0]?.next_review_at || null,
+    interval_days: intervalDays,
+    review_count: rows[0]?.review_count || 1,
+    unlocked_achievements: unlockedAchievements
+  };
 };
 
 export const removeFromNotebookService = async (userId, notebookId) => {
