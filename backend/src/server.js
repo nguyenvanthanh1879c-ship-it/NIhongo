@@ -10,9 +10,19 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5013;
 
-// Middleware
+// Middleware (hỗ trợ nhiều CORS origin phân tách bởi dấu phẩy, ví dụ localhost + Cloudflare Pages)
+const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5183')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 app.use(cors({
-  origin: process.env.CORS_ORIGIN || 'http://localhost:5183',
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`Origin không được phép bởi CORS: ${origin}`));
+  },
   credentials: true
 }));
 app.use(express.json({ limit: '1mb' }));

@@ -1,0 +1,4 @@
+# Cloudflare Pages configuration for Nihongo Quest Frontend
+name = "nihongo-quest"
+compatibility_date = "2026-12-18"
+pages_build_output_dir = "frontend/dist"
