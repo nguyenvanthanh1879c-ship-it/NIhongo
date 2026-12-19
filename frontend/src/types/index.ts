@@ -140,3 +140,28 @@ export interface QuestSubmitResult {
   unlocked_achievements?: { id: number; code: string; title: string; xp_reward: number }[];
   details?: QuestExerciseDetail[];
 }
+
+export interface AdminStudent {
+  id: number;
+  username: string;
+  email: string;
+  role: UserRole;
+  jlpt_level: JLPTLevel;
+  xp: number;
+  streak: number;
+  daily_goal_words: number;
+  avatar?: string;
+  last_active_date?: string | null;
+  created_at?: string;
+  notebook_count: number;
+  sessions_count: number;
+  achievements_count: number;
+}
+
+export interface BulkImportResult {
+  total: number;
+  inserted: number;
+  skipped: number;
+  failed: number;
+  errors: { row: number; word?: string; character_kanji?: string; message: string }[];
+}

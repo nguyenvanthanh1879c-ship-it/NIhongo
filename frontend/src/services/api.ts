@@ -1,4 +1,4 @@
-import { VocabularyWord, KanjiItem, GrammarLesson, NotebookItem, Achievement, User, JLPTLevel, DailyQuest, QuestSubmitResult } from '../types';
+import { VocabularyWord, KanjiItem, GrammarLesson, NotebookItem, Achievement, User, JLPTLevel, DailyQuest, QuestSubmitResult, AdminStudent, BulkImportResult } from '../types';
 import { INITIAL_VOCABULARY, INITIAL_KANJI, INITIAL_GRAMMAR, INITIAL_ACHIEVEMENTS } from '../data/mockData';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
@@ -403,12 +403,20 @@ export const api = {
 
   // 7. ADMIN CRUD — truy vấn trực tiếp và không có fallback.
   admin: {
-    vocabulary:()=>allPages<VocabularyWord>('/admin/vocabulary',new URLSearchParams(),true),
-    kanji:()=>allPages<KanjiItem>('/admin/kanji',new URLSearchParams(),true),
-    stats:async()=> (await request<{data:{total_users:number;total_study_sessions:number}}>('/admin/stats','GET',undefined,true)).data,
-    saveVocabulary:(data:Omit<VocabularyWord,'id'>,id:number|null)=>request(id===null?'/admin/vocabulary':`/admin/vocabulary/${id}`,id===null?'POST':'PUT',data,true),
-    deleteVocabulary:(id:number)=>request(`/admin/vocabulary/${id}`,'DELETE',undefined,true),
-    saveKanji:(data:Omit<KanjiItem,'id'>,id:number|null)=>request(id===null?'/admin/kanji':`/admin/kanji/${id}`,id===null?'POST':'PUT',data,true),
-    deleteKanji:(id:number)=>request(`/admin/kanji/${id}`,'DELETE',undefined,true)
+    vocabulary: () => allPages<VocabularyWord>('/admin/vocabulary', new URLSearchParams(), true),
+    kanji: () => allPages<KanjiItem>('/admin/kanji', new URLSearchParams(), true),
+    stats: async () => (await request<{ data: { total_users: number; total_study_sessions: number } }>('/admin/stats', 'GET', undefined, true)).data,
+    saveVocabulary: (data: Omit<VocabularyWord, 'id'>, id: number | null) => request(id === null ? '/admin/vocabulary' : `/admin/vocabulary/${id}`, id === null ? 'POST' : 'PUT', data, true),
+    deleteVocabulary: (id: number) => request(`/admin/vocabulary/${id}`, 'DELETE', undefined, true),
+    importVocabulary: async (items: Record<string, unknown>[], skipDuplicates = true) =>
+      (await request<{ data: BulkImportResult; message: string }>('/admin/vocabulary/import', 'POST', { items, skipDuplicates }, true)),
+    saveKanji: (data: Omit<KanjiItem, 'id'>, id: number | null) => request(id === null ? '/admin/kanji' : `/admin/kanji/${id}`, id === null ? 'POST' : 'PUT', data, true),
+    deleteKanji: (id: number) => request(`/admin/kanji/${id}`, 'DELETE', undefined, true),
+    importKanji: async (items: Record<string, unknown>[], skipDuplicates = true) =>
+      (await request<{ data: BulkImportResult; message: string }>('/admin/kanji/import', 'POST', { items, skipDuplicates }, true)),
+    users: async () => (await request<{ data: AdminStudent[] }>('/admin/users', 'GET', undefined, true)).data,
+    updateUser: async (id: number, payload: { role?: 'user' | 'admin'; jlpt_level?: JLPTLevel; xp?: number; streak?: number; daily_goal_words?: number; new_password?: string }) =>
+      (await request<{ data: AdminStudent; message: string }>(`/admin/users/${id}`, 'PUT', payload, true)),
+    deleteUser: (id: number) => request(`/admin/users/${id}`, 'DELETE', undefined, true)
   }
 };
