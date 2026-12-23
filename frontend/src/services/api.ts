@@ -317,6 +317,60 @@ export const api = {
       setLs(LS_KEYS.NOTEBOOK, items);
     },
 
+    async saveItem(payload: {
+      itemId: number;
+      itemType: 'vocab' | 'kanji' | 'grammar';
+      status?: 'new' | 'hard' | 'learning' | 'memorized';
+      notes?: string;
+      fallbackItem?: Partial<NotebookItem>;
+    }): Promise<void> {
+      const status = payload.status || 'learning';
+      const notes = payload.notes ?? '';
+      if (localStorage.getItem(LS_KEYS.TOKEN)) {
+        await request('/user/notebook', 'POST', {
+          item_id: payload.itemId,
+          item_type: payload.itemType,
+          status,
+          notes
+        }, true);
+        return;
+      }
+      const intervalDays = status === 'new' ? 0 : status === 'hard' ? 1 : status === 'learning' ? 3 : 7;
+      const nextReviewAt = new Date(Date.now() + intervalDays * 86400000).toISOString();
+      const items = getLs<NotebookItem[]>(LS_KEYS.NOTEBOOK, []);
+      const existingIdx = items.findIndex(i => (i.item_id ?? i.word_id) === payload.itemId && (i.item_type || 'vocab') === payload.itemType);
+      if (existingIdx >= 0) {
+        items[existingIdx].status = status;
+        items[existingIdx].notes = notes;
+        items[existingIdx].review_count += 1;
+        items[existingIdx].next_review_at = nextReviewAt;
+      } else {
+        items.unshift({
+          id: Date.now(),
+          word_id: payload.itemId,
+          item_id: payload.itemId,
+          item_type: payload.itemType,
+          word: payload.fallbackItem?.word || payload.fallbackItem?.character_kanji || payload.fallbackItem?.grammar_title || '',
+          reading: payload.fallbackItem?.reading || '',
+          romaji: payload.fallbackItem?.romaji || '',
+          han_viet: payload.fallbackItem?.han_viet || null,
+          meaning: payload.fallbackItem?.meaning || '',
+          jlpt_level: payload.fallbackItem?.jlpt_level || 'N5',
+          character_kanji: payload.fallbackItem?.character_kanji,
+          on_reading: payload.fallbackItem?.on_reading,
+          kun_reading: payload.fallbackItem?.kun_reading,
+          grammar_title: payload.fallbackItem?.grammar_title,
+          grammar_structure: payload.fallbackItem?.grammar_structure,
+          status,
+          review_count: 1,
+          next_review_at: nextReviewAt,
+          notes,
+          added_at: new Date().toISOString()
+        });
+      }
+      setLs(LS_KEYS.NOTEBOOK, items);
+    },
+
     async removeWord(id: number): Promise<void> {
       if (localStorage.getItem(LS_KEYS.TOKEN)) {
         await request(`/user/notebook/${id}`, 'DELETE', undefined, true);

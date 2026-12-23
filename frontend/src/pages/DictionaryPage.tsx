@@ -4,6 +4,8 @@ import {
   Filter, 
   History, 
   BookOpen, 
+  Bookmark,
+  BookmarkCheck,
   X,
   LayoutGrid,
   List
@@ -51,6 +53,26 @@ export const DictionaryPage: React.FC<DictionaryPageProps> = ({ initialSearchQue
   });
 
   const { showToast } = useToast();
+  const [savedWordIds, setSavedWordIds] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    let active = true;
+    api.notebook.fetchNotebook('vocab').then(items => {
+      if (!active) return;
+      setSavedWordIds(new Set(items.map(i => i.word_id ?? i.item_id ?? 0).filter(Boolean)));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const handleToggleNotebook = async (word: VocabularyWord) => {
+    try {
+      await api.notebook.saveWord(word, 'learning', '');
+      setSavedWordIds(prev => new Set(prev).add(word.id));
+      showToast(`Đã lưu "${word.word}" vào Sổ tay SRS!`, 'success');
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : 'Không thể lưu vào sổ tay.', 'error');
+    }
+  };
 
   useEffect(() => {
     if (initialSearchQuery) {
@@ -352,7 +374,14 @@ export const DictionaryPage: React.FC<DictionaryPageProps> = ({ initialSearchQue
                       {/* Nút hành động */}
                       <div className="flex items-center gap-1 shrink-0">
                         <AudioButton text={item.word} size="sm" />
-                        
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleNotebook(item)}
+                          title={savedWordIds.has(item.id) ? 'Đã lưu trong Sổ tay' : 'Lưu vào Sổ tay'}
+                          className={`p-2 rounded-xl transition ${savedWordIds.has(item.id) ? 'bg-red-50 text-red-700' : 'text-slate-400 hover:bg-slate-100 hover:text-red-700'}`}
+                        >
+                          {savedWordIds.has(item.id) ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                        </button>
                       </div>
                     </div>
 
@@ -419,7 +448,14 @@ export const DictionaryPage: React.FC<DictionaryPageProps> = ({ initialSearchQue
 
                   <div className="flex items-center gap-1.5 shrink-0">
                     <AudioButton text={item.word} size="sm" />
-                    
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleNotebook(item)}
+                      title={savedWordIds.has(item.id) ? 'Đã lưu trong Sổ tay' : 'Lưu vào Sổ tay'}
+                      className={`p-2 rounded-xl transition ${savedWordIds.has(item.id) ? 'bg-red-50 text-red-700' : 'text-slate-400 hover:bg-slate-100 hover:text-red-700'}`}
+                    >
+                      {savedWordIds.has(item.id) ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
               );

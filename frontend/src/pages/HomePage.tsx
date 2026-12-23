@@ -7,7 +7,7 @@ import {api} from '../services/api';
 import {VocabularyWord} from '../types';
 const groups:{title:string;items:{tab:NavTab;symbol:string;title:string;description:string}[]}[]=[
  {title:'Bài học',items:[{tab:'alphabet',symbol:'あ',title:'Bảng chữ cái',description:'Hiragana và Katakana'},{tab:'kanji',symbol:'漢',title:'Kanji',description:'Cách đọc và luyện viết'},{tab:'grammar',symbol:'文',title:'Ngữ pháp',description:'Mẫu câu theo cấp độ JLPT'}]},
- {title:'Luyện tập',items:[{tab:'flashcards',symbol:'単',title:'Flashcard',description:'Ôn từ vựng theo chủ đề'},{tab:'quiz',symbol:'問',title:'Trắc nghiệm',description:'Kiểm tra từ vựng'},{tab:'games',symbol:'遊',title:'Mini-game',description:'Luyện nghe và ghi nhớ'}]},
+ {title:'Luyện tập',items:[{tab:'flashcards',symbol:'単',title:'Flashcard',description:'Ôn từ vựng theo chủ đề'},{tab:'notebook',symbol:'帳',title:'Sổ tay SRS',description:'Lưu từ, ghi chú & lịch ôn'},{tab:'quiz',symbol:'問',title:'Trắc nghiệm',description:'Kiểm tra từ vựng'},{tab:'games',symbol:'遊',title:'Mini-game',description:'Luyện nghe và ghi nhớ'}]},
  {title:'Tra cứu',items:[{tab:'dict',symbol:'辞',title:'Từ điển',description:'Tìm từ Nhật – Việt'},{tab:'translate',symbol:'訳',title:'Dịch thuật',description:'Dịch từ và câu'}]}
 ];
 export const HomePage:React.FC<{onNavigate:(t:NavTab)=>void}>=({onNavigate})=>{

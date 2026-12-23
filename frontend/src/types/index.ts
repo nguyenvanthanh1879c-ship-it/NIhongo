@@ -93,6 +93,11 @@ export interface NotebookItem {
   han_viet?: string | null;
   meaning: string;
   jlpt_level: JLPTLevel;
+  character_kanji?: string;
+  on_reading?: string;
+  kun_reading?: string;
+  grammar_title?: string;
+  grammar_structure?: string;
   status: 'new' | 'hard' | 'learning' | 'memorized';
   review_count: number;
   next_review_at?: string | null;

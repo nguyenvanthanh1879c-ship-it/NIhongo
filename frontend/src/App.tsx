@@ -13,13 +13,14 @@ import {KanjiPage} from './pages/KanjiPage';
 import {DictionaryPage} from './pages/DictionaryPage';
 import {TranslatePage} from './pages/TranslatePage';
 import {FlashcardsPage} from './pages/FlashcardsPage';
+import {NotebookPage} from './pages/NotebookPage';
 import {GamesHubPage} from './pages/GamesHubPage';
 import {ProfilePage} from './pages/ProfilePage';
 import {GrammarPage} from './pages/GrammarPage';
 import {QuizPage} from './pages/QuizPage';
 import {AdminPage} from './pages/AdminPage';
 import './upgrade.css';
-const tabs:NavTab[]=['home','alphabet','kanji','grammar','dict','translate','flashcards','quiz','games','profile','admin'];
+const tabs:NavTab[]=['home','alphabet','kanji','grammar','dict','translate','flashcards','notebook','quiz','games','profile','admin'];
 const getTab=():NavTab=>{const t=window.location.hash.slice(1) as NavTab;return tabs.includes(t)?t:'home';};
 const AppContent:React.FC=()=>{
  const [tab,setTab]=useState<NavTab>(getTab);const [query,setQuery]=useState('');const [drawer,setDrawer]=useState(false);
@@ -28,7 +29,7 @@ const AppContent:React.FC=()=>{
  useEffect(()=>{const handler=()=>{const next=getTab();if(window.location.hash && window.location.hash!==`#${next}`)window.history.replaceState(null,'',`#${next}`);setTab(next);setDrawer(false);window.scrollTo(0,0);};handler();window.addEventListener('hashchange',handler);return()=>window.removeEventListener('hashchange',handler);},[]);
  useEffect(()=>{if(tab==='admin'&&!isAdmin){window.location.hash='home';setTab('home');}},[tab,isAdmin]);
  useEffect(()=>{if(!drawer)return;const handler=(e:KeyboardEvent)=>{if(e.key==='Escape')setDrawer(false);};window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler);},[drawer]);
- return <div className="nq-shell"><Sidebar currentTab={tab} onSelectTab={navigate}/>{drawer&&<div className="nq-drawer md:hidden"><button className="nq-drawer-overlay" aria-label="Đóng menu" onClick={()=>setDrawer(false)}/><Sidebar mobile currentTab={tab} onSelectTab={navigate} onClose={()=>setDrawer(false)}/></div>}<div className="nq-content"><Header onSearchQuick={q=>{setQuery(q);navigate('dict');}} onOpenMobileMenu={()=>setDrawer(true)} onNavigateProfile={()=>navigate('profile')} onLogout={()=>navigate('home')}/><main className="nq-main" key={user?`${user.role}:${user.id}`:'guest'}>{tab==='home'&&<HomePage onNavigate={navigate}/>} {tab==='alphabet'&&<AlphabetPage/>}{tab==='kanji'&&<KanjiPage/>}{tab==='dict'&&<DictionaryPage initialSearchQuery={query}/>} {tab==='translate'&&<TranslatePage/>}{tab==='grammar'&&<GrammarPage/>}{tab==='quiz'&&<QuizPage/>}{tab==='flashcards'&&<FlashcardsPage/>}{tab==='games'&&<GamesHubPage/>}{tab==='profile'&&<ProfilePage onNavigate={navigate}/>} {tab==='admin'&&isAdmin&&<AdminPage/>}</main><footer className="nq-footer">© 2026 Nihongo Quest · Học tiếng Nhật</footer><BottomNav currentTab={tab} onSelectTab={navigate}/></div><AuthModal/></div>;
+ return <div className="nq-shell"><Sidebar currentTab={tab} onSelectTab={navigate}/>{drawer&&<div className="nq-drawer md:hidden"><button className="nq-drawer-overlay" aria-label="Đóng menu" onClick={()=>setDrawer(false)}/><Sidebar mobile currentTab={tab} onSelectTab={navigate} onClose={()=>setDrawer(false)}/></div>}<div className="nq-content"><Header onSearchQuick={q=>{setQuery(q);navigate('dict');}} onOpenMobileMenu={()=>setDrawer(true)} onNavigateProfile={()=>navigate('profile')} onLogout={()=>navigate('home')}/><main className="nq-main" key={user?`${user.role}:${user.id}`:'guest'}>{tab==='home'&&<HomePage onNavigate={navigate}/>} {tab==='alphabet'&&<AlphabetPage/>}{tab==='kanji'&&<KanjiPage/>}{tab==='dict'&&<DictionaryPage initialSearchQuery={query}/>} {tab==='translate'&&<TranslatePage/>}{tab==='grammar'&&<GrammarPage/>}{tab==='quiz'&&<QuizPage/>}{tab==='flashcards'&&<FlashcardsPage/>}{tab==='notebook'&&<NotebookPage onNavigate={navigate}/>}{tab==='games'&&<GamesHubPage/>}{tab==='profile'&&<ProfilePage onNavigate={navigate}/>} {tab==='admin'&&isAdmin&&<AdminPage/>}</main><footer className="nq-footer">© 2026 Nihongo Quest · Học tiếng Nhật</footer><BottomNav currentTab={tab} onSelectTab={navigate}/></div><AuthModal/></div>;
 };
 export const App:React.FC=()=> <ToastProvider><AuthProvider><StudyProvider><GamificationProvider><AppContent/></GamificationProvider></StudyProvider></AuthProvider></ToastProvider>;
 export default App;
